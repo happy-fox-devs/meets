@@ -7,8 +7,9 @@
  * @param calendarApiUrl base URL of the Calendar service that authorizes who may enter a room
  * @param maxRoomSize   full-mesh WebRTC costs O(n^2) per room, so membership is capped
  * @param tickets       a store from rejoin-tickets.js
+ * @param turnServers   from turn-servers.js: gives one participant their relay servers; null when TURN is off
  */
-function attachSignaling(io, { calendarApiUrl, maxRoomSize, tickets }) {
+function attachSignaling(io, { calendarApiUrl, maxRoomSize, tickets, turnServers = null }) {
   const userNames = new Map(); // socket.id -> userName
   const socketRooms = new Map(); // socket.id -> roomId (set only after authorization succeeds)
   const socketTickets = new Map(); // socket.id -> rejoin ticket the socket holds
@@ -94,6 +95,13 @@ function attachSignaling(io, { calendarApiUrl, maxRoomSize, tickets }) {
         if (socket.disconnected || left.has(socket.id)) return;
       }
 
+      // Asked for before joining: the others start calling this browser as soon as it is in the room.
+      const iceServers = turnServers ? await turnServers() : null;
+      if (turnServers && (socket.disconnected || left.has(socket.id))) {
+        if (resumed && left.has(socket.id)) tickets.revoke(rejoinTicket);
+        return;
+      }
+
       // The old socket of this participant may still be hanging around (half-open transport): drop it so it neither counts
       // against the room size nor keeps receiving the call.
       if (staleSocketId && staleSocketId !== socket.id) {
@@ -121,6 +129,7 @@ function attachSignaling(io, { calendarApiUrl, maxRoomSize, tickets }) {
       socket.join(roomId);
       // Only this socket gets the ticket; the browser keeps it in memory and sends it back on its next reconnect.
       socket.emit("room-session", ticket);
+      if (iceServers) socket.emit("ice-servers", iceServers);
       // Broadcast to others in the room
       socket.to(roomId).emit("user-connected", socket.id, userName);
     }

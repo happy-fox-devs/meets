@@ -29,6 +29,7 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/server.js ./server.js
 COPY --from=builder /app/rejoin-tickets.js ./rejoin-tickets.js
 COPY --from=builder /app/signaling.js ./signaling.js
+COPY --from=builder /app/turn-servers.js ./turn-servers.js
 
 EXPOSE 3000
 CMD ["node", "server.js"]

@@ -1,63 +1,32 @@
-# TURN server — not configured
+# TURN server: ready, off until there is an account
 
-## Why this matters
+## What it is for
 
-`src/app/room/[roomId]/page.tsx` hardcodes STUN-only ICE servers in two places
-(`createPeer` ~line 549, `addPeer` ~line 598):
+STUN lets two browsers find each other and connect directly. That is impossible on some networks (offices, schools, some mobile
+carriers, VPNs). There, a TURN server passes the audio and video between them. Without one those calls do not connect; since 0.1.9
+the person sees a message suggesting another network instead of a black tile.
 
-```js
-iceServers: [
-  { urls: "stun:stun.l.google.com:19302" },
-  { urls: "stun:global.stun.twilio.com:3478" },
-],
-```
+## State
 
-STUN lets two peers discover their public IP/port so they can connect
-directly. It does **not** help when a direct connection is impossible —
-symmetric NAT, corporate firewalls, some mobile carriers/VPNs. In those
-cases WebRTC needs a TURN server to relay media between peers. Without one,
-those participants fail to connect with no clear error, which is very
-likely the single biggest real-world reliability gap in this app today.
+The provider is Cloudflare Realtime TURN (decided 2026-12-29). The code is in place and **off**: it needs a Cloudflare account
+that NestWorks pays for, which does not exist yet. The server logs `> TURN relay: off` or `on` when it starts.
 
-## Options
+## How to turn it on
 
-### 1. Managed TURN (Twilio Network Traversal Service)
-- Already have a Twilio STUN entry above, so there's an existing account
-  relationship to build on.
-- Pay-per-GB relayed, no server to run/patch.
-- Fetch short-lived credentials server-side (Twilio issues time-limited
-  username/credential pairs), pass them to the client per session instead of
-  static credentials.
-- Twilio docs: Network Traversal Service (NTS) API.
+1. In Cloudflare, open Realtime > TURN Server and create a key. The secret is shown only once.
+2. In the `meets` app on DigitalOcean, set `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` (encrypted). Both are needed.
+3. After the restart, check that the log says `> TURN relay: on`.
+4. Test a call between two different networks, one of them on mobile data. In `chrome://webrtc-internals`, `iceServers` must list
+   `turn.cloudflare.com`.
 
-### 2. Managed TURN (Cloudflare Calls / Cloudflare TURN)
-- Similar per-GB pricing, no server to run.
-- If already on Cloudflare for anything else, one less vendor.
+To turn it off, remove either variable.
 
-### 3. Self-hosted (coturn)
-- Full control, cost is just the VM, but you own patching, scaling, and
-  DDoS/abuse exposure on a relay server (open to the internet by design).
-- Needs a public IP + open UDP port range + TLS cert for TURNS.
-- Makes sense once relay bandwidth at scale would cost more than a small VM,
-  not before.
+## Cost
 
-**Recommendation for a first pass**: managed (Twilio or Cloudflare) — no
-infra to operate, and this app's call volume almost certainly doesn't justify
-self-hosting yet. Revisit self-hosted only if relay bandwidth costs become
-significant.
+According to Cloudflare's documentation (read 2026-12-29), the first 1,000 GB are free and then it costs 0.05 USD per GB sent by the relay. Only calls
+that cannot connect directly use it. The pages read do not mention a spending cap or say whether a card is needed: check both when creating the account.
 
-## What changes once a provider is picked
+## How it works
 
-1. Env var(s) for the provider's credentials (e.g. `TWILIO_ACCOUNT_SID` /
-   `TWILIO_AUTH_TOKEN`, or a static TURN URL + user/pass for coturn).
-2. A small server-side endpoint (or reuse `server.js`) that mints short-lived
-   ICE server credentials per room-join, returned alongside the existing
-   `/api/v1/academic/meets/authorize` call — TURN credentials are usually
-   time-limited (HMAC-based, expire in minutes/hours) rather than a static
-   secret shipped to the client.
-3. Replace the two hardcoded `iceServers` arrays in
-   `src/app/room/[roomId]/page.tsx` with the servers returned by that
-   endpoint (STUN entries can stay as a fallback; TURN gets appended).
-
-Not implemented here — needs a provider choice and credentials, which is a
-product/infra decision, not a code change.
+`turn-servers.js` asks Cloudflare for credentials when a participant is admitted to a room, never before. They are personal and last
+6 hours. The key never reaches the browser. If Cloudflare does not answer within 3 seconds, the person joins without the relay.

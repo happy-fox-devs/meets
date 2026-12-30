@@ -24,6 +24,8 @@ interface PeerRef {
   stream?: MediaStream;
   muted?: boolean;
   videoOff?: boolean;
+  /** Its connection could not be made, or was lost. */
+  failed?: boolean;
 }
 
 interface Message {
@@ -31,6 +33,15 @@ interface Message {
   message: string;
   time: string;
 }
+
+// Enough when two browsers can reach each other directly. The server adds relay servers when TURN is configured (turn-servers.js).
+const STUN_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:global.stun.twilio.com:3478" },
+];
+
+/** A direct connection takes a few seconds; well past that, it is not going to happen on its own. */
+const CONNECT_TIMEOUT_MS = 20_000;
 
 // Decoded client-side for display only -- the server independently verifies
 // the same token's signature before admitting the socket to the room.
@@ -49,11 +60,13 @@ const Video = ({
   userName,
   muted,
   videoOff,
+  failed,
 }: {
   stream?: MediaStream;
   userName?: string;
   muted?: boolean;
   videoOff?: boolean;
+  failed?: boolean;
 }) => {
   const ref = useRef<HTMLVideoElement>(null);
 
@@ -88,6 +101,14 @@ const Video = ({
           </div>
         </div>
       )}
+      {failed && (
+        <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#3c4043] p-4 text-center text-white">
+          <p className="font-medium">We can&apos;t connect you with {userName || "this participant"}</p>
+          <p className="text-sm text-white/80">
+            One of the two networks blocks video calls. Try another Wi-Fi or mobile data, turn off any VPN, and reload the page.
+          </p>
+        </div>
+      )}
       <div className="absolute bottom-4 left-4 bg-black/60 px-3 py-1 rounded-full text-white text-sm font-medium backdrop-blur-md">
         {userName || "Participant"} {muted && "(Muted)"}
       </div>
@@ -119,6 +140,7 @@ export default function Room() {
   // Handed out by the server when it admits us to the room. The access token in the URL only lives 1h, so a reconnect later in
   // the call proves who we are with this instead (see rejoin-tickets.js on the server). Kept in memory, never in the URL.
   const roomTicketRef = useRef<string | null>(null);
+  const iceServersRef = useRef<RTCIceServer[]>(STUN_SERVERS);
   // Set once leave-room has been sent (hang-up button, pagehide or a server error), so the three paths never double-fire.
   const leftRoomRef = useRef(false);
   const userVideo = useRef<HTMLVideoElement>(null);
@@ -214,6 +236,23 @@ export default function Room() {
     }
   }, [restartingMode]);
 
+  /** Says when a participant cannot be reached, instead of leaving a black tile. */
+  function watchConnection(peer: PeerInstance, peerId: string) {
+    const setFailed = (failed: boolean) =>
+      setPeers((prev) => prev.map((p) => (p.peerId === peerId ? { ...p, failed } : p)));
+    // On a network that blocks everything the browser may never report a failure, so silence counts as one.
+    const silence = setTimeout(() => setFailed(true), CONNECT_TIMEOUT_MS);
+    peer.on("connect", () => {
+      clearTimeout(silence);
+      setFailed(false);
+    });
+    peer.on("error", (err) => {
+      console.error("Peer connection error:", err);
+      setFailed(true);
+    });
+    peer.on("close", () => clearTimeout(silence));
+  }
+
   function createPeer(
     userToSignal: string,
     callerID: string,
@@ -224,10 +263,7 @@ export default function Room() {
       trickle: true,
       stream,
       config: {
-        iceServers: [
-          { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:global.stun.twilio.com:3478" },
-        ],
+        iceServers: iceServersRef.current,
       },
     });
 
@@ -242,9 +278,7 @@ export default function Room() {
       }
     });
 
-    peer.on("error", (err) => {
-      console.error("Peer connection error (initiator):", err);
-    });
+    watchConnection(peer, userToSignal);
 
     peer.on("stream", (remoteStream) => {
       setPeers((prev) =>
@@ -273,10 +307,7 @@ export default function Room() {
       trickle: true,
       stream,
       config: {
-        iceServers: [
-          { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:global.stun.twilio.com:3478" },
-        ],
+        iceServers: iceServersRef.current,
       },
     });
 
@@ -291,9 +322,7 @@ export default function Room() {
       }
     });
 
-    peer.on("error", (err) => {
-      console.error("Peer connection error (receiver):", err);
-    });
+    watchConnection(peer, callerID);
 
     peer.on("stream", (remoteStream) => {
       setPeers((prev) =>
@@ -336,6 +365,9 @@ export default function Room() {
     socketRef.current = socketRx;
     socketRx.on("room-session", (ticket: string) => {
       roomTicketRef.current = ticket;
+    });
+    socketRx.on("ice-servers", (servers: RTCIceServer[]) => {
+      iceServersRef.current = [...STUN_SERVERS, ...servers];
     });
     setSocket(socketRx);
 
@@ -898,6 +930,7 @@ export default function Room() {
                               userName={peerRef.userName}
                               muted={peerRef.muted}
                               videoOff={peerRef.videoOff}
+                              failed={peerRef.failed}
                             />
                           </div>
                         );
@@ -960,6 +993,7 @@ export default function Room() {
                         userName={peerRef.userName}
                         muted={peerRef.muted}
                         videoOff={peerRef.videoOff}
+                        failed={peerRef.failed}
                       />
                     </div>
                   ))}

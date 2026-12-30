@@ -5,6 +5,7 @@ const { Server } = require("socket.io");
 const next = require("next");
 const { createTicketStore, positiveMsFromEnv, DEFAULT_TTL_MS, DEFAULT_GRACE_MS } = require("./rejoin-tickets");
 const { attachSignaling } = require("./signaling");
+const { createTurnServers } = require("./turn-servers");
 
 const dev = process.env.NODE_ENV !== "production";
 const app = next({ dev });
@@ -24,6 +25,9 @@ const rejoinTickets = createTicketStore({
   graceMs: positiveMsFromEnv(process.env.REJOIN_GRACE_MS, DEFAULT_GRACE_MS),
 });
 
+const turnServers = createTurnServers({ keyId: process.env.TURN_KEY_ID, apiToken: process.env.TURN_KEY_API_TOKEN });
+console.log(`> TURN relay: ${turnServers ? "on" : "off (TURN_KEY_ID / TURN_KEY_API_TOKEN not set)"}`);
+
 app.prepare().then(() => {
   const server = express();
   const httpServer = http.createServer(server);
@@ -41,7 +45,7 @@ app.prepare().then(() => {
   });
 
   // Socket.IO logic (signaling, authorization, rejoin tickets) lives in signaling.js.
-  attachSignaling(io, { calendarApiUrl: CALENDAR_API_URL, maxRoomSize: MAX_ROOM_SIZE, tickets: rejoinTickets });
+  attachSignaling(io, { calendarApiUrl: CALENDAR_API_URL, maxRoomSize: MAX_ROOM_SIZE, tickets: rejoinTickets, turnServers });
 
   // Next.js handler
   server.all(/.*/, (req, res) => {

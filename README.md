@@ -28,6 +28,7 @@ Custom Express + Socket.IO server (`server.js`), not `next start`. Required env 
 |---|---|---|
 | `CALENDAR_API_URL` | Base URL of the NestWorks calendar backend. Every `join-room` call forwards the caller's session token here (`GET /api/v1/academic/meets/authorize?roomId=`) to verify they're an actual participant before admitting them to the room. | `http://localhost:8080` |
 | `ALLOWED_ORIGIN` | CORS origin allowed to connect to the Socket.IO server. Should be the NestWorks frontend's real domain in prod — `*` is a dev-only fallback. | `*` |
+| `TURN_KEY_ID`, `TURN_KEY_API_TOKEN` | Cloudflare TURN key. With both set, each admitted participant gets relay servers of their own (see `docs/turn-server.md`). Without them TURN is off. | unset (off) |
 | `PORT` | HTTP port the server listens on. | `3000` |
 
 There is no meets-specific secret or JWT signing key — the token forwarded to `CALENDAR_API_URL` is the caller's own NestWorks session JWT, verified by the calendar backend's normal auth (Spring Security), not by this service.
