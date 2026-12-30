@@ -527,8 +527,9 @@ export default function Room() {
           },
         );
 
-        socketRx.on("receive-message", (msg: Message) => {
-          setMessages((prev) => [...prev, msg]);
+        socketRx.on("receive-message", (msg: Omit<Message, "time">) => {
+          // This person's own clock: the server only knows its own (UTC), hours away from everybody in the call.
+          setMessages((prev) => [...prev, { ...msg, time: new Date().toLocaleTimeString() }]);
         });
 
         // Listen for peer state changes (mute/video toggle from others)

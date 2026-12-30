@@ -214,7 +214,6 @@ function attachSignaling(io, { calendarApiUrl, maxRoomSize, tickets, turnServers
       socket.to(room).emit("receive-message", {
         message,
         userName,
-        time: new Date().toLocaleTimeString(),
       });
     });
   });
